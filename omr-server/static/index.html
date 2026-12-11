@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>第五人格钢琴 · PDF 识谱与扫码导谱工作台</title>
+<style>
+  :root {
+    --bg: #0c0e14;
+    --card: #151923;
+    --card2: #1c2230;
+    --border: #2a3144;
+    --gold: #d6b26e;
+    --gold-hi: #ffe3a3;
+    --cyan: #4cc9f0;
+    --amber: #ff9f43;
+    --text: #eceff4;
+    --muted: #8b95a8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 50% 0%, #1d1b26 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    min-height: 100vh;
+    padding: 24px 16px 48px;
+  }
+  .container { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .topbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px 22px;
+  }
+  .brand h1 { margin: 0; font-size: 20px; color: var(--gold-hi); letter-spacing: 0.5px; }
+  .brand p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+  .badge {
+    font-size: 12px; padding: 6px 12px; border-radius: 999px;
+    background: rgba(214, 178, 110, 0.14); border: 1px solid rgba(214, 178, 110, 0.4); color: var(--gold-hi);
+  }
+  .dropzone {
+    border: 2px dashed rgba(214, 178, 110, 0.45); border-radius: 18px; background: var(--card);
+    padding: 36px 20px; text-align: center; cursor: pointer; transition: all 0.2s;
+  }
+  .dropzone.dragover, .dropzone:hover { border-color: var(--gold-hi); background: #1a1f2c; }
+  .dropzone h2 { margin: 0 0 8px; font-size: 17px; color: var(--gold-hi); }
+  .dropzone p { margin: 0; font-size: 13px; color: var(--muted); }
+  .opts {
+    margin-top: 16px; display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; font-size: 13px; color: var(--muted);
+  }
+  .opts input {
+    width: 110px; background: var(--card2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 6px 10px; font-size: 13px;
+  }
+  .grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .panel h3 { margin: 0; font-size: 15px; color: var(--gold-hi); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button {
+    background: var(--card2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 9px; padding: 8px 14px; font-size: 13px; cursor: pointer;
+  }
+  button:hover { border-color: var(--gold); }
+  button.primary {
+    background: linear-gradient(135deg, #cfa150, #9d7128); border-color: var(--gold-hi);
+    color: #fff; font-weight: 600;
+  }
+  canvas {
+    width: 100%; height: auto; border-radius: 12px;
+    background: radial-gradient(circle at 50% 25%, #231e19, #0b0d13 80%);
+  }
+  .qr-box {
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 14px; background: var(--card2); border-radius: 12px; text-align: center;
+  }
+  .qr-box img { width: 180px; height: 180px; border-radius: 10px; background: #fff; padding: 6px; }
+  .url-chip {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+    word-break: break-all; color: var(--cyan); background: #0f131c; padding: 8px 10px;
+    border-radius: 8px; width: 100%; border: 1px solid var(--border);
+  }
+  .slider-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); }
+  .slider-row input[type=range] { flex: 1; accent-color: var(--gold); }
+  .status { font-size: 13px; color: var(--cyan); min-height: 20px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="topbar">
+    <div class="brand">
+      <h1>第五人格钢琴 · PDF 五线谱识别与扫码工作台</h1>
+      <p>拖拽五线谱 PDF / MIDI / MusicXML → 网页 36 键实时试听微调 → 手机 App 扫码或下载直达曲库</p>
+    </div>
+    <div class="badge" id="healthBadge">连接服务中...</div>
+  </div>
+
+  <div class="dropzone" id="dropzone">
+    <input type="file" id="fileInput" accept=".pdf,.mid,.midi,.mxl,.musicxml,.xml" class="hidden" />
+    <h2>拖入五线谱 PDF / MIDI / MusicXML，或点击选择文件</h2>
+    <p>支持双行钢琴谱自动识别（homr OMR）、连音线与延音踏板还原、36 键自动移调推荐</p>
+    <div class="opts" onclick="event.stopPropagation()">
+      <label>自定义曲名 <input type="text" id="titleInput" placeholder="默认文件名" style="width:150px" /></label>
+      <label>指定 BPM <input type="number" id="bpmInput" placeholder="自动/如74" min="30" max="240" /></label>
+      <label>PDF DPI <input type="number" id="dpiInput" value="220" min="150" max="400" /></label>
+    </div>
+    <div class="status" id="statusText" style="margin-top:12px;"></div>
+  </div>
+
+  <div class="grid hidden" id="resultArea">
+    <div class="panel">
+      <h3 id="previewTitle">36 键 WebAudio 试听校对</h3>
+      <div class="controls">
+        <button class="primary" id="playBtn">▶ 播放试听</button>
+        <button id="pauseBtn">⏸ 暂停</button>
+        <button id="resetBtn">↺ 重头</button>
+        <button id="autoTransBtn">✨ 推荐移调</button>
+      </div>
+      <div class="slider-row">
+        <span>移调 <b id="transVal">0</b> 半音</span>
+        <input type="range" id="transSlider" min="-12" max="12" value="0" />
+        <span>倍速 <b id="speedVal">1.00x</b></span>
+        <input type="range" id="speedSlider" min="0.5" max="1.5" step="0.05" value="1.0" />
+      </div>
+      <canvas id="pianoCanvas" width="960" height="442"></canvas>
+      <div class="slider-row">
+        <span id="timeNow">00:00</span>
+        <input type="range" id="seekBar" min="0" max="1000" value="0" />
+        <span id="timeTotal">00:00</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>导入到手机「第五人格钢琴助手」</h3>
+      <div class="qr-box">
+        <img id="qrImg" alt="QR Code" />
+        <div style="font-size:12.5px;color:var(--muted);">
+          手机与电脑连同一 Wi-Fi（或使用云端地址）<br/>在 App 内点「🔗 链接/扫码导入」或用手机浏览器扫码下载
+        </div>
+        <div class="url-chip" id="downloadUrlText"></div>
+        <div class="controls">
+          <button class="primary" id="downloadLocalBtn">⬇ 下载 .idvpiano.json</button>
+          <button id="copyUrlBtn">📋 复制下载链接</button>
+        </div>
+      </div>
+      <div style="font-size:12.5px;color:var(--muted);line-height:1.6;" id="metaInfo"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const healthBadge = document.getElementById("healthBadge");
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("fileInput");
+const statusText = document.getElementById("statusText");
+const resultArea = document.getElementById("resultArea");
+const canvas = document.getElementById("pianoCanvas");
+const ctx = canvas.getContext("2d");
+
+let currentPayload = null;
+let currentScore = null;
+let transpose = 0;
+let speed = 1.0;
+let isPlaying = false;
+let songTimeMs = 0;
+let lastPerf = 0;
+let audioCtx = null;
+const activeOscs = new Map();
+const activeKeys = new Map();
+
+// Build exact 36-key grid (matching Identity V)
+const WHITE_OFFS = [0, 2, 4, 5, 7, 9, 11];
+const BLACK_SLOTS = [[0.5, 1, "#1"], [1.5, 3, "#2"], [3.5, 6, "#4"], [4.5, 8, "#5"], [5.5, 10, "#6"]];
+const KEYS = [];
+[ [72, 0.53, 0.433, "+"], [60, 0.705, 0.62, ""], [48, 0.878, 0.792, "-"] ].forEach(([base, wy, by, sfx]) => {
+  for (let i = 0; i < 7; i++) {
+    KEYS.push({ midi: base + WHITE_OFFS[i], label: (i + 1) + sfx, isBlack: false, nx: 0.168 + i * 0.1103, ny: wy });
+  }
+  BLACK_SLOTS.forEach(([slot, off, lbl]) => {
+    KEYS.push({ midi: base + off, label: lbl + sfx, isBlack: true, nx: 0.168 + slot * 0.1103, ny: by });
+  });
+});
+
+fetch("/api/health").then(r => r.json()).then(d => {
+  healthBadge.textContent = `OMR 引擎: ${d.omr_engine || "仅 MIDI/MXL"} · 手机访问: ${d.lan_url}`;
+}).catch(() => { healthBadge.textContent = "服务离线"; });
+
+dropzone.addEventListener("click", () => fileInput.click());
+dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+dropzone.addEventListener("drop", e => {
+  e.preventDefault(); dropzone.classList.remove("dragover");
+  if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener("change", () => { if (fileInput.files[0]) uploadFile(fileInput.files[0]); });
+
+async function uploadFile(file) {
+  stopPlayback();
+  statusText.textContent = `正在识别转换 "${file.name}"（PDF 五线谱约需 15~35 秒，请稍候）...`;
+  const fd = new FormData();
+  fd.append("file", file);
+  const titleVal = document.getElementById("titleInput").value.trim();
+  const bpmVal = document.getElementById("bpmInput").value.trim();
+  const dpiVal = document.getElementById("dpiInput").value.trim();
+  if (titleVal) fd.append("title", titleVal);
+  if (bpmVal) fd.append("bpm", bpmVal);
+  if (dpiVal) fd.append("dpi", dpiVal);
+
+  try {
+    const res = await fetch("/api/convert", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "转换失败");
+    currentPayload = data;
+    currentScore = data.score;
+    transpose = 0;
+    document.getElementById("transSlider").value = 0;
+    document.getElementById("transVal").textContent = "0";
+    document.getElementById("previewTitle").textContent = `♪ ${currentScore.title}`;
+    document.getElementById("qrImg").src = data.qr_png;
+    document.getElementById("downloadUrlText").textContent = data.download_url;
+    const m = currentScore.meta;
+    document.getElementById("metaInfo").innerHTML =
+      `音符总数：<b>${m.note_count}</b> ｜ 原始 BPM：<b>${m.bpm}</b> ｜ 总时长：<b>${(m.duration_ms/1000).toFixed(1)} 秒</b><br/>` +
+      `原调 36 键覆盖率：<b>${(m.native_36key_ratio*100).toFixed(1)}%</b> ｜ 推荐移调：<b>${m.recommended_transpose >= 0 ? "+" : ""}${m.recommended_transpose} 半音</b>（覆盖 ${(m.recommended_36key_ratio*100).toFixed(1)}%）<br/>` +
+      `转换耗时：${(data.elapsed_ms/1000).toFixed(1)} 秒`;
+    document.getElementById("seekBar").max = m.duration_ms;
+    document.getElementById("timeTotal").textContent = fmt(m.duration_ms);
+    resultArea.classList.remove("hidden");
+    statusText.textContent = `✓ 转换成功！可直接在下方试听，或扫码导入手机。`;
+    resetPlayback();
+  } catch (err) {
+    statusText.textContent = `✗ 转换失败：${err.message}`;
+  }
+}
+
+function foldMidi(m) {
+  let x = m + transpose;
+  while (x < 48) x += 12;
+  while (x > 83) x -= 12;
+  return x;
+}
+
+function ensureAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+}
+
+function noteOn(id, midi) {
+  ensureAudio();
+  noteOff(id);
+  const now = audioCtx.currentTime;
+  const freq = 440 * Math.pow(2, (midi - 69) / 12);
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(freq, now);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.2, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.09, now + 0.7);
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  osc.start(now);
+  activeOscs.set(id, { osc, gain, midi });
+  activeKeys.set(midi, (activeKeys.get(midi) || 0) + 1);
+}
+
+function noteOff(id) {
+  const v = activeOscs.get(id);
+  if (!v) return;
+  activeOscs.delete(id);
+  const cnt = (activeKeys.get(v.midi) || 1) - 1;
+  if (cnt <= 0) activeKeys.delete(v.midi); else activeKeys.set(v.midi, cnt);
+  const t = audioCtx.currentTime;
+  v.gain.gain.cancelScheduledValues(t);
+  v.gain.gain.setValueAtTime(Math.max(0.0001, v.gain.gain.value), t);
+  v.gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+  try { v.osc.stop(t + 0.08); } catch (_) {}
+}
+
+function stopAllNotes() {
+  for (const id of Array.from(activeOscs.keys())) noteOff(id);
+  activeKeys.clear();
+}
+
+let scheduled = [];
+let evIdx = 0;
+
+function rebuildEvents() {
+  if (!currentScore) return;
+  const evs = [];
+  currentScore.notes.forEach((n, idx) => {
+    const m = foldMidi(n.m);
+    evs.push({ t: n.t, type: "down", id: idx, m });
+    evs.push({ t: n.t + Math.max(40, Math.round(n.d * 0.94)), type: "up", id: idx, m });
+  });
+  evs.sort((a, b) => a.t - b.t || (a.type === "up" ? -1 : 1));
+  scheduled = evs;
+}
+
+function resetPlayback() {
+  stopAllNotes();
+  rebuildEvents();
+  songTimeMs = 0; evIdx = 0;
+  renderPiano();
+}
+
+function stopPlayback() { isPlaying = false; stopAllNotes(); renderPiano(); }
+
+function fmt(ms) {
+  const s = Math.floor(Math.max(0, ms) / 1000);
+  return `${String(Math.floor(s/60)).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`;
+}
+
+function renderPiano() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  KEYS.forEach(k => {
+    const cx = k.nx * W, cy = k.ny * H, r = k.isBlack ? 18 : 29;
+    const down = activeKeys.has(k.midi);
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = down ? (k.isBlack ? "#ff9f43" : "#4cc9f0") : (k.isBlack ? "rgba(35,32,28,0.8)" : "rgba(45,40,34,0.65)");
+    ctx.fill();
+    ctx.lineWidth = down ? 3 : 1.5;
+    ctx.strokeStyle = down ? "#fff" : "rgba(214,178,110,0.55)";
+    ctx.stroke();
+    ctx.fillStyle = down ? "#0b0d13" : "#d6b26e";
+    ctx.font = k.isBlack ? "bold 11px sans-serif" : "bold 15px sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(k.label, cx, cy);
+  });
+  document.getElementById("timeNow").textContent = fmt(songTimeMs);
+  document.getElementById("seekBar").value = Math.round(songTimeMs);
+}
+
+function tick(now) {
+  if (!isPlaying) return;
+  const dt = (now - lastPerf) * speed;
+  lastPerf = now;
+  songTimeMs += dt;
+  while (evIdx < scheduled.length && scheduled[evIdx].t <= songTimeMs) {
+    const e = scheduled[evIdx++];
+    if (e.type === "down") noteOn(e.id, e.m); else noteOff(e.id);
+  }
+  renderPiano();
+  if (currentScore && songTimeMs >= currentScore.meta.duration_ms + 300) {
+    stopPlayback(); return;
+  }
+  requestAnimationFrame(tick);
+}
+
+document.getElementById("playBtn").onclick = () => {
+  if (!currentScore) return;
+  ensureAudio();
+  if (songTimeMs >= currentScore.meta.duration_ms) resetPlayback();
+  if (!isPlaying) { isPlaying = true; lastPerf = performance.now(); requestAnimationFrame(tick); }
+};
+document.getElementById("pauseBtn").onclick = () => { isPlaying = false; stopAllNotes(); renderPiano(); };
+document.getElementById("resetBtn").onclick = () => { isPlaying = false; resetPlayback(); };
+document.getElementById("autoTransBtn").onclick = () => {
+  if (!currentScore) return;
+  transpose = currentScore.meta.recommended_transpose || 0;
+  document.getElementById("transSlider").value = transpose;
+  document.getElementById("transVal").textContent = transpose;
+  stopPlayback(); resetPlayback();
+};
+document.getElementById("transSlider").oninput = e => {
+  transpose = Number(e.target.value);
+  document.getElementById("transVal").textContent = transpose;
+  stopAllNotes(); rebuildEvents();
+  evIdx = 0; while (evIdx < scheduled.length && scheduled[evIdx].t < songTimeMs) evIdx++;
+};
+document.getElementById("speedSlider").oninput = e => {
+  speed = Number(e.target.value);
+  document.getElementById("speedVal").textContent = speed.toFixed(2) + "x";
+};
+document.getElementById("seekBar").oninput = e => {
+  stopAllNotes(); songTimeMs = Number(e.target.value);
+  evIdx = 0; while (evIdx < scheduled.length && scheduled[evIdx].t < songTimeMs) evIdx++;
+  renderPiano();
+};
+document.getElementById("downloadLocalBtn").onclick = () => {
+  if (currentPayload) window.location.href = currentPayload.download_url;
+};
+document.getElementById("copyUrlBtn").onclick = () => {
+  if (currentPayload) navigator.clipboard.writeText(currentPayload.download_url);
+};
+renderPiano();
+</script>
+</body>
+</html>

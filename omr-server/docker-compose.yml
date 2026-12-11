@@ -1,0 +1,9 @@
+services:
+  omr-workbench:
+    build: .
+    ports:
+      - "8765:7860"
+    environment:
+      - PORT=7860
+      - OMR_MAX_UPLOAD_MB=25
+    restart: unless-stopped
