@@ -22,6 +22,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -68,6 +69,8 @@ class FloatingPlayerService : Service() {
     private var rootParams: WindowManager.LayoutParams? = null
     private var miniBallView: TextView? = null
     private var expandedDeck: LinearLayout? = null
+    private var songDrawer: LinearLayout? = null
+    private var songListContainer: LinearLayout? = null
     private var tuneDrawer: LinearLayout? = null
     private var calibDrawer: LinearLayout? = null
 
@@ -192,11 +195,14 @@ class FloatingPlayerService : Service() {
     }
 
     private fun loadLibrary(preferredPath: String?) {
+        val favs = store.getFavorites()
         scoreFiles = ScoreStorage.listScoreFiles(this)
+            .sortedWith(compareByDescending<File> { favs.contains(it.name) }.thenBy { it.name.lowercase() })
         if (scoreFiles.isEmpty()) {
             currentScore = null
             compiledScore = null
             titleTv?.text = "暂无曲谱（请先在主界面导入）"
+            refreshSongPickerRows()
             return
         }
         scoreIndex = if (preferredPath != null) {
@@ -205,6 +211,7 @@ class FloatingPlayerService : Service() {
             scoreIndex.coerceIn(0, scoreFiles.lastIndex)
         }
         loadScoreAt(scoreIndex)
+        refreshSongPickerRows()
     }
 
     private fun loadScoreAt(index: Int) {
@@ -304,7 +311,7 @@ class FloatingPlayerService : Service() {
         header.addView(titleTv)
         header.addView(collapseBtn)
         header.addView(closeBtn)
-        attachDragAndClick(header, null)
+        attachDragAndClick(header) { toggleSongDrawer() }
 
         statusTv = TextView(this).apply {
             text = "就绪"
@@ -352,10 +359,7 @@ class FloatingPlayerService : Service() {
             if (isPlaying.get()) pausePlayback() else startPlayback()
         }
         val stopBtn = makeChip("⏹") { stopPlayback(resetPosition = true) }
-        val nextBtn = makeChip("⏭") {
-            stopPlayback(resetPosition = true)
-            loadScoreAt(scoreIndex + 1)
-        }
+        val songsBtn = makeChip("🎵 选曲", Color.parseColor("#2E4057")) { toggleSongDrawer() }
         speedBtn = makeChip("1.00x") {
             speedIdx = (speedIdx + 1) % speedPresets.size
             config = config.copy(speed = speedPresets[speedIdx])
@@ -369,11 +373,13 @@ class FloatingPlayerService : Service() {
 
         row1.addView(playPauseBtn)
         row1.addView(stopBtn)
-        row1.addView(nextBtn)
+        row1.addView(songsBtn)
         row1.addView(speedBtn)
         row1.addView(tuneToggle)
         row1.addView(calibToggle)
 
+        // Drawer 0: In-Game Song Picker
+        songDrawer = buildSongDrawer()
         // Drawer 1: Real-time Quick Tune
         tuneDrawer = buildTuneDrawer()
         // Drawer 2: Interactive Calibration
@@ -383,6 +389,7 @@ class FloatingPlayerService : Service() {
         deck.addView(statusTv)
         deck.addView(progRow)
         deck.addView(row1)
+        deck.addView(songDrawer)
         deck.addView(tuneDrawer)
         deck.addView(calibDrawer)
 
@@ -394,6 +401,158 @@ class FloatingPlayerService : Service() {
 
         recompileScore()
         refreshTuneLabels()
+    }
+
+    private fun buildSongDrawer(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        topBar.addView(TextView(this).apply {
+            text = "选择演奏曲目（★收藏置顶）"
+            textSize = 11f
+            setTextColor(Color.parseColor("#FFE3A3"))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        topBar.addView(makeChip("🔄 刷新") {
+            val currPath = scoreFiles.getOrNull(scoreIndex)?.absolutePath
+            loadLibrary(currPath)
+            Toast.makeText(this, "已刷新曲库 (${scoreFiles.size} 首)", Toast.LENGTH_SHORT).show()
+        })
+        topBar.addView(makeChip("下一首 ⏭") {
+            stopPlayback(resetPosition = true)
+            loadScoreAt(scoreIndex + 1)
+            refreshSongPickerRows()
+        })
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(175)
+            )
+            background = GradientDrawable().apply {
+                setColor(Color.argb(180, 12, 14, 20))
+                cornerRadius = dp(10).toFloat()
+                setStroke(1, Color.parseColor("#2B3245"))
+            }
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        songListContainer = listBox
+        scroll.addView(listBox)
+
+        box.addView(topBar)
+        box.addView(scroll)
+        refreshSongPickerRows()
+        return box
+    }
+
+    private fun refreshSongPickerRows() {
+        val container = songListContainer ?: return
+        mainHandler.post {
+            container.removeAllViews()
+            if (scoreFiles.isEmpty()) {
+                container.addView(TextView(this).apply {
+                    text = "曲库为空，请先在主界面导入 .mid / .mxl / .pdf / .json"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#8B95A8"))
+                    setPadding(dp(8), dp(14), dp(8), dp(14))
+                })
+                return@post
+            }
+
+            val favs = store.getFavorites()
+            scoreFiles.forEachIndexed { idx, file ->
+                val parsed = runCatching { ScoreStorage.loadScore(file) }.getOrNull()
+                val title = parsed?.title ?: file.nameWithoutExtension
+                val meta = if (parsed != null) {
+                    "${parsed.notes.size}音 · ${fmtMs(parsed.durationMs)} · ${parsed.bpm.toInt()} BPM"
+                } else {
+                    file.name
+                }
+                val isCurrent = idx == scoreIndex
+                val isFav = favs.contains(file.name)
+
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    background = GradientDrawable().apply {
+                        setColor(if (isCurrent) Color.parseColor("#2B3144") else Color.parseColor("#181C27"))
+                        cornerRadius = dp(8).toFloat()
+                        setStroke(
+                            1,
+                            if (isCurrent) Color.parseColor("#E2C17A") else Color.parseColor("#252B3B")
+                        )
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { setMargins(0, 0, 0, dp(5)) }
+                    setOnClickListener {
+                        stopPlayback(resetPosition = true)
+                        loadScoreAt(idx)
+                        songDrawer?.visibility = View.GONE
+                        refreshSongPickerRows()
+                    }
+                }
+
+                val starTv = TextView(this).apply {
+                    text = if (isFav) "★" else "☆"
+                    textSize = 14f
+                    setTextColor(if (isFav) Color.parseColor("#FBBF24") else Color.parseColor("#64748B"))
+                    setPadding(0, 0, dp(8), 0)
+                    setOnClickListener {
+                        store.toggleFavorite(file.name)
+                        val currPath = scoreFiles.getOrNull(scoreIndex)?.absolutePath
+                        loadLibrary(currPath)
+                    }
+                }
+
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                textCol.addView(TextView(this).apply {
+                    text = if (isCurrent) "▶ $title" else title
+                    textSize = 12f
+                    maxLines = 1
+                    setTextColor(if (isCurrent) Color.parseColor("#FFE3A3") else Color.WHITE)
+                })
+                textCol.addView(TextView(this).apply {
+                    text = meta
+                    textSize = 10f
+                    setTextColor(Color.parseColor("#8B95A8"))
+                })
+
+                row.addView(starTv)
+                row.addView(textCol)
+                container.addView(row)
+            }
+        }
+    }
+
+    private fun toggleSongDrawer() {
+        val show = songDrawer?.visibility != View.VISIBLE
+        songDrawer?.visibility = View.GONE
+        tuneDrawer?.visibility = View.GONE
+        calibDrawer?.visibility = View.GONE
+        detachCalibrationOverlay()
+        if (show) {
+            val currPath = scoreFiles.getOrNull(scoreIndex)?.absolutePath
+            loadLibrary(currPath)
+            songDrawer?.visibility = View.VISIBLE
+        }
     }
 
     private fun buildTuneDrawer(): LinearLayout {
@@ -543,6 +702,7 @@ class FloatingPlayerService : Service() {
     private fun toggleDrawer(target: LinearLayout?) {
         if (target == null) return
         val show = target.visibility != View.VISIBLE
+        songDrawer?.visibility = View.GONE
         tuneDrawer?.visibility = View.GONE
         calibDrawer?.visibility = View.GONE
         detachCalibrationOverlay()
@@ -551,6 +711,7 @@ class FloatingPlayerService : Service() {
 
     private fun toggleCalibrationDrawer() {
         val show = calibDrawer?.visibility != View.VISIBLE
+        songDrawer?.visibility = View.GONE
         tuneDrawer?.visibility = View.GONE
         calibDrawer?.visibility = if (show) View.VISIBLE else View.GONE
         if (show) attachCalibrationOverlay(capture = false) else detachCalibrationOverlay()
@@ -680,6 +841,7 @@ class FloatingPlayerService : Service() {
         stopRequested.set(false)
         pauseRequested.set(false)
         detachCalibrationOverlay()
+        songDrawer?.visibility = View.GONE
         calibDrawer?.visibility = View.GONE
 
         if (pausedAtMs >= compiled.durationMs - 100L) pausedAtMs = 0L
