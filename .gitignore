@@ -1,0 +1,25 @@
+# OS & IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Python / OMR Server
+omr-server/.venv/
+omr-server/__pycache__/
+omr-server/.pytest_cache/
+omr-server/data/
+*.pyc
+*.pyo
+
+# Android / Gradle
+android-app/.gradle/
+android-app/local.properties
+android-app/build/
+android-app/app/build/
+android-app/captures/
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
