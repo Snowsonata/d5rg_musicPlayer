@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">第五人格钢琴助手</string>
+    <string name="accessibility_service_label">第五人格钢琴助手 · 无障碍演奏引擎</string>
+    <string name="accessibility_service_description">仅在归宿自由演奏界面模拟多指按键触发，不读取屏幕内容，不修改游戏数据。</string>
+</resources>

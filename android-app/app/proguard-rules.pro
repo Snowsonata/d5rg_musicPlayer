@@ -1,0 +1,3 @@
+-keep class com.d5rg.musicplayer.TouchInjectorService { *; }
+-keep class com.d5rg.musicplayer.ITouchInjectorService** { *; }
+-keep class rikka.shizuku.** { *; }
