@@ -1,0 +1,54 @@
+name: CI & Release APK
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test-omr-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install OMR server test deps
+        working-directory: omr-server
+        run: |
+          pip install --upgrade pip
+          pip install fastapi uvicorn python-multipart "qrcode[pil]" pymupdf music21 mido pytest httpx
+      - name: Run OMR server tests
+        working-directory: omr-server
+        run: PYTHONPATH=. pytest -v tests/
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Run Android JVM unit tests & build APKs
+        working-directory: android-app
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon
+      - name: Upload APK Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: D5RGMusicPlayer-APKs
+          path: |
+            android-app/app/build/outputs/apk/debug/*.apk
+            android-app/app/build/outputs/apk/release/*.apk
+      - name: Attach Release APK to GitHub Tag Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            android-app/app/build/outputs/apk/release/*.apk
+            android-app/app/build/outputs/apk/debug/*.apk
