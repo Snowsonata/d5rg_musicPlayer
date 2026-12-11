@@ -1,5 +1,8 @@
 name: CI & Release APK
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [ main ]
