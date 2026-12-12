@@ -163,6 +163,12 @@ class FloatingPlayerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopPlayback(resetPosition = false)
+        runCatching { injector?.releaseAll() }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         stopPlayback(resetPosition = true)
         runCatching { injector?.releaseAll() }

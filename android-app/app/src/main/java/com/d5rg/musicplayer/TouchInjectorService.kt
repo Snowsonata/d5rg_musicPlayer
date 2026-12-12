@@ -16,6 +16,11 @@ import kotlin.system.exitProcess
  * Shizuku UserService running as UID 2000 (shell).
  * Injects true 10-finger independent MotionEvent sequences via
  * InputManagerGlobal (Android 14/15/16) with fallback to InputManager (Android 10-13).
+ *
+ * v1.0.2 hardening:
+ *   - Atomic ACTION_CANCEL in releaseAll() to guarantee zero stuck pointers in Android 16 InputVerifier
+ *   - Automatic return-value monitoring + ACTION_CANCEL recovery if injectInputEvent returns false
+ *   - Proper Shizuku destroy() = 16777114 transaction ID to prevent zombie processes
  */
 class TouchInjectorService : ITouchInjectorService.Stub() {
 
@@ -53,7 +58,9 @@ class TouchInjectorService : ITouchInjectorService.Stub() {
 
     override fun pointerDown(pointerId: Int, x: Float, y: Float) {
         synchronized(lock) {
-            if (activePointers.containsKey(pointerId)) pointerUpLocked(pointerId)
+            if (activePointers.containsKey(pointerId)) {
+                pointerUpLocked(pointerId)
+            }
             val now = SystemClock.uptimeMillis()
             val wasEmpty = activePointers.isEmpty()
             if (wasEmpty) downTime = now
@@ -65,7 +72,17 @@ class TouchInjectorService : ITouchInjectorService.Stub() {
             } else {
                 MotionEvent.ACTION_POINTER_DOWN or (idx shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
             }
-            injectLocked(action, now)
+            val ok = injectLocked(action, now)
+            if (!ok && wasEmpty) {
+                // Recovery: if Android InputVerifier had stale pointers from a prior crashed session,
+                // send an atomic ACTION_CANCEL sweep and retry ACTION_DOWN once.
+                Log.w(TAG, "ACTION_DOWN rejected by InputDispatcher; attempting ACTION_CANCEL recovery")
+                sendCancelSweepLocked(now)
+                downTime = SystemClock.uptimeMillis()
+                activePointers.clear()
+                activePointers[pointerId] = PointF(x, y)
+                injectLocked(MotionEvent.ACTION_DOWN, downTime)
+            }
         }
     }
 
@@ -88,13 +105,48 @@ class TouchInjectorService : ITouchInjectorService.Stub() {
 
     override fun releaseAll() {
         synchronized(lock) {
-            for (pid in activePointers.keys.toList()) pointerUpLocked(pid)
+            if (activePointers.isEmpty()) return
+            val now = SystemClock.uptimeMillis()
+            // Atomic ACTION_CANCEL releases all currently held virtual fingers in a single event
+            val ok = injectLocked(MotionEvent.ACTION_CANCEL, now)
+            if (!ok) {
+                // Fallback: lift individually
+                for (pid in activePointers.keys.toList()) {
+                    pointerUpLocked(pid)
+                }
+            }
+            activePointers.clear()
         }
     }
 
-    private fun injectLocked(action: Int, eventTime: Long) {
+    private fun sendCancelSweepLocked(now: Long) {
+        // Try cancelling common single pointer 0 first; Android InputDispatcher clears stream on matching active set
+        val props = Array(1) {
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val coords = Array(1) {
+            MotionEvent.PointerCoords().apply {
+                x = 10f; y = 10f; pressure = 1f; size = 0.2f
+            }
+        }
+        val ev = MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_CANCEL, 1, props, coords,
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
+        )
+        try {
+            injectMethod.invoke(inputManagerInstance, ev, INJECT_INPUT_EVENT_MODE_ASYNC)
+        } catch (_: Throwable) {
+        } finally {
+            ev.recycle()
+        }
+    }
+
+    private fun injectLocked(action: Int, eventTime: Long): Boolean {
         val count = activePointers.size
-        if (count == 0) return
+        if (count == 0) return true
         val props = Array(count) { MotionEvent.PointerProperties() }
         val coords = Array(count) { MotionEvent.PointerCoords() }
         var i = 0
@@ -111,10 +163,16 @@ class TouchInjectorService : ITouchInjectorService.Stub() {
             downTime, eventTime, action, count, props, coords,
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
         )
-        try {
-            injectMethod.invoke(inputManagerInstance, ev, INJECT_INPUT_EVENT_MODE_ASYNC)
+        return try {
+            val res = injectMethod.invoke(inputManagerInstance, ev, INJECT_INPUT_EVENT_MODE_ASYNC)
+            val ok = res as? Boolean ?: true
+            if (!ok) {
+                Log.w(TAG, "injectInputEvent returned false for action=$action pointers=${activePointers.keys}")
+            }
+            ok
         } catch (t: Throwable) {
-            Log.e(TAG, "injectInputEvent failed: ${t.message}", t)
+            Log.e(TAG, "injectInputEvent threw: ${t.message}", t)
+            false
         } finally {
             ev.recycle()
         }

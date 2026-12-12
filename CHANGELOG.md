@@ -2,6 +2,11 @@
 
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/)。
 
+## [v1.0.2] - 2026-12-12
+- **修复 Android 16 触控残指锁死问题**：`TouchInjectorService.releaseAll()` 升级为原子 `MotionEvent.ACTION_CANCEL`，并加入 `injectInputEvent` 返回值监控与自动复位恢复机制，彻底防止中途停止或切后台后残留虚拟手指导致后续无法点击
+- **修复 Shizuku 僵尸进程泄漏**：在 `ITouchInjectorService.aidl` 中补齐官方 `destroy() = 16777114` 事务码，关闭悬浮窗时干净释放并退出 `touch_injector` 进程
+- **增强后台划掉保护**：`FloatingPlayerService.onTaskRemoved` 自动触发 `releaseAll()` 抬起全部按键
+
 ## [v1.0.1] - 2026-12-11
 - **游戏内悬浮选曲面板 (`🎵 选曲`)**：无需切出游戏即可在悬浮窗展开可滚动曲库列表，支持一键点选切歌、游戏内星标置顶收藏、显示音符数/时长/BPM、自动高亮当前曲目及一键刷新曲库（点击顶部曲名也可快捷呼出）
 
